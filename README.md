@@ -24,3 +24,4 @@ Administração → Convidar usuário (Netlify Function valida sessão e perfil 
 - [ ] Teste multiusuário (2 navegadores) e Realtime
 - [ ] Recuperação de senha no domínio publicado
 - [ ] Deploy e teste na URL do Netlify
+atualizado
