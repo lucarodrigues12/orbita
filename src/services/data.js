@@ -30,3 +30,11 @@ export function subscribe(fn) {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'activities' }, f).subscribe();
 }
 export const unsubscribe = () => { if (ch) { sb.removeChannel(ch); ch = null; } };
+
+export async function insertMany(table, rows) { return ok(await sb.from(table).insert(rows).select()); }
+export async function aiImport(body) {
+  const { data: { session } } = await sb.auth.getSession();
+  const r = await fetch('/.netlify/functions/ai-import', { method: 'POST', headers: { authorization: 'Bearer ' + session.access_token }, body: JSON.stringify(body) });
+  let j; try { j = await r.json(); } catch { throw new Error('Tempo esgotado ou resposta inválida do servidor'); }
+  if (!r.ok) throw new Error(j.error || 'Falha'); return j;
+}

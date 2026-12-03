@@ -1,6 +1,7 @@
 import './styles/main.css';
 import { sb } from './services/supabase.js';
 import * as D from './services/data.js';
+import JSZip from 'jszip';
 import { esc, today, fmt, SS, AS, PR, schedStatus, actStatus, progress, csv, download } from './utils/helpers.js';
 
 const $app = document.getElementById('app');
@@ -42,16 +43,16 @@ async function load(first) {
 }
 
 /* ---------- Layout ---------- */
-const NAV = [['geral', 'Visão Geral'], ['cronogramas', 'Cronogramas'], ['atividades', 'Atividades'], ['calendario', 'Calendário'], ['responsaveis', 'Responsáveis'], ['relatorios', 'Relatórios'], ['admin', 'Administração']];
+const NAV = [['geral', 'Visão Geral'], ['cronogramas', 'Cronogramas'], ['atividades', 'Atividades'], ['calendario', 'Calendário'], ['responsaveis', 'Responsáveis'], ['relatorios', 'Relatórios'], ['importar', 'Criar com IA'], ['admin', 'Administração']];
 function go(r, a) { S.route = r; S.arg = a ?? null; render(); }
 function render() {
   if (!S.me) return;
-  const nav = NAV.filter(n => n[0] !== 'admin' || S.me.role === 'admin').map(([k, l]) => `<a data-r="${k}" class="${S.route === k || (S.route === 'detalhe' && k === 'cronogramas') ? 'on' : ''}">${l}</a>`).join('');
+  const nav = NAV.filter(n => (n[0] !== 'admin' || S.me.role === 'admin') && (n[0] !== 'importar' || can())).map(([k, l]) => `<a data-r="${k}" class="${S.route === k || (S.route === 'detalhe' && k === 'cronogramas') ? 'on' : ''}">${l}</a>`).join('');
   $app.innerHTML = `<div class="shell"><aside><img src="/assets/unidasul-logo.webp" alt="UnidaSul"><div class="brand">ORBITA<br><small>Gestão de Cronogramas</small></div>${nav}
   <div class="me">${esc(S.me.full_name || S.me.email)}<br>${esc(S.me.role)}<br><a id="out">Sair</a></div></aside><main id="m"></main></div>`;
   document.querySelectorAll('aside a[data-r]').forEach(a => a.onclick = () => go(a.dataset.r));
   document.getElementById('out').onclick = () => sb.auth.signOut();
-  const V = { geral, cronogramas, detalhe, atividades, calendario, responsaveis, relatorios, admin }[S.route] || geral;
+  const V = { geral, cronogramas, detalhe, atividades, calendario, responsaveis, relatorios, admin, importar }[S.route] || geral;
   V(document.getElementById('m'));
 }
 const tag = (k, map) => `<span class="tag ${k}">${esc(map[k] ?? k)}</span>`;
@@ -218,4 +219,79 @@ function admin(m) {
   iv.onclick = () => { if (!ie.value) return toast('Informe o e-mail', true); run(() => D.admin({ action: 'invite', email: ie.value, full_name: inm.value }), 'Convite enviado'); };
   m.querySelectorAll('[data-r]').forEach(s => s.onchange = () => run(() => D.admin({ action: 'role', user_id: s.dataset.r, role: s.value }), 'Função atualizada'));
   m.querySelectorAll('[data-a]').forEach(s => s.onchange = () => run(() => D.admin({ action: 'active', user_id: s.dataset.a, active: s.checked }), 'Usuário atualizado'));
+}
+
+/* ---------- Criar com IA ---------- */
+const b64 = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = no; r.readAsDataURL(f); });
+async function readEntry(name, blob, out) {
+  const n = name.toLowerCase(), ext = n.split('.').pop(), add = t => { out.text += `\n--- ${name} ---\n${t}`; };
+  if (ext === 'pdf') out.files.push({ name, mediaType: 'application/pdf', data: await b64(blob), size: blob.size });
+  else if (['png', 'jpg', 'jpeg', 'webp'].includes(ext)) out.files.push({ name, mediaType: ext === 'jpg' ? 'image/jpeg' : 'image/' + ext, data: await b64(blob), size: blob.size });
+  else if (ext === 'docx') { const z = await JSZip.loadAsync(blob); const x = await z.file('word/document.xml')?.async('string'); add((x || '').replace(/<\/w:p>/g, '\n').replace(/<[^>]+>/g, '')); }
+  else if (['html', 'htm'].includes(ext)) { const d = new DOMParser().parseFromString(await blob.text(), 'text/html'); d.querySelectorAll('script,style').forEach(e => e.remove()); add(d.body?.textContent || ''); }
+  else if (['txt', 'md', 'csv', 'json'].includes(ext)) add(await blob.text());
+  else out.skipped.push(name);
+}
+async function readAny(f, out) {
+  if (f.name.toLowerCase().endsWith('.zip')) { const z = await JSZip.loadAsync(f); let c = 0; for (const e of Object.values(z.files)) { if (e.dir || e.name.includes('__MACOSX')) continue; if (c++ >= 15) { out.skipped.push('(mais de 15 arquivos no ZIP)'); break; } await readEntry(e.name, await e.async('blob'), out); } }
+  else await readEntry(f.name, f, out);
+}
+function importar(m) {
+  if (!can()) return go('geral');
+  m.innerHTML = `<h2>Criar com IA</h2><div class="card"><p>Cole uma ideia ou relatório, ou envie arquivos (ZIP, HTML, PDF, Word, TXT, imagens). A IA propõe um cronograma e você revisa antes de salvar.</p>
+  <textarea id="tx" rows="7" placeholder="Descreva a ideia ou cole o texto aqui"></textarea><p><input type="file" id="fl" multiple accept=".zip,.html,.htm,.pdf,.docx,.txt,.md,.csv,.json,.png,.jpg,.jpeg,.webp"></p>
+  <div class="bar"><button class="btn" id="go">Gerar proposta</button><span id="st"></span></div></div><br>
+  <div class="card"><b>Sem chave de IA: use o Claude do chat</b><p>1) Copie as instruções e cole no chat do Claude junto com sua ideia ou relatório. 2) Cole aqui a resposta (JSON) do Claude e carregue a proposta.</p>
+  <div class="bar"><button class="btn sec" id="cp">Copiar instruções para o Claude</button></div><textarea id="js" rows="6" placeholder="Cole aqui o JSON que o Claude devolveu"></textarea>
+  <div class="bar"><button class="btn" id="ld">Carregar proposta</button></div></div><div id="pv"></div>`;
+  m.querySelector('#cp').onclick = async () => { try { await navigator.clipboard.writeText(PROMPT_IA()); toast('Instruções copiadas'); } catch { toast('Não foi possível copiar. Selecione e copie manualmente.', true); } };
+  m.querySelector('#ld').onclick = () => { try { preview(m, parseProposta(m.querySelector('#js').value)); } catch (e) { toast('Proposta inválida: ' + e.message, true); } };
+  const st = m.querySelector('#st');
+  m.querySelector('#go').onclick = async () => {
+    const out = { text: m.querySelector('#tx').value, files: [], skipped: [] };
+    try {
+      st.textContent = 'Lendo arquivos...';
+      for (const f of m.querySelector('#fl').files) await readAny(f, out);
+      if (!out.text.trim() && !out.files.length) { st.textContent = ''; return toast('Informe um texto ou envie um arquivo', true); }
+      if (out.files.reduce((s, f) => s + f.size, 0) > 3.5e6) { st.textContent = ''; return toast('PDFs e imagens somam mais de 3,5 MB. Envie menos ou menores.', true); }
+      if (out.skipped.length) toast('Ignorados: ' + out.skipped.join(', '), true);
+      st.textContent = 'A IA está analisando... pode levar até 1 minuto.';
+      preview(m, await D.aiImport({ text: out.text, files: out.files.map(({ name, mediaType, data }) => ({ name, mediaType, data })) })); st.textContent = '';
+    } catch (e) { st.textContent = ''; toast('Não foi possível gerar: ' + e.message, true); }
+  };
+}
+function preview(m, r) {
+  const s = r.schedule, pv = m.querySelector('#pv');
+  pv.innerHTML = `<br><div class="card"><h3>Revise a proposta</h3><div class="row2"><label>Nome<input id="pn" value="${esc(s.name)}"></label><label>Área<input id="pa" value="${esc(s.area)}"></label></div>
+  <div class="row2"><label>Início<input type="date" id="ps" value="${s.start_date}"></label><label>Término<input type="date" id="pe" value="${s.end_date}"></label></div><label>Descrição<textarea id="pd">${esc(s.description)}</textarea></label></div><br>
+  <div class="wrap"><table><tr><th></th><th>Atividade</th><th>Fase</th><th>Início</th><th>Término</th><th>Prioridade</th></tr>${r.activities.map((a, i) => `<tr data-i="${i}"><td><input type="checkbox" class="k" checked style="width:auto"></td><td><input class="n" value="${esc(a.name)}"></td><td><input class="f" value="${esc(a.phase)}"></td><td><input type="date" class="s" value="${a.start_date}"></td><td><input type="date" class="e" value="${a.end_date}"></td><td><select class="p">${opts(PR, a.priority)}</select></td></tr>`).join('')}</table></div>
+  <div class="bar" style="margin-top:12px"><button class="btn" id="sv">Criar cronograma e atividades</button><button class="btn sec" id="ds">Descartar</button></div>`;
+  pv.querySelector('#ds').onclick = () => { pv.innerHTML = ''; };
+  pv.querySelector('#sv').onclick = async () => {
+    const sc = { name: pv.querySelector('#pn').value.trim(), area: pv.querySelector('#pa').value || null, description: pv.querySelector('#pd').value || null, start_date: pv.querySelector('#ps').value, end_date: pv.querySelector('#pe').value, status: 'planejamento' };
+    if (!sc.name || !sc.start_date || !sc.end_date || sc.end_date < sc.start_date) return toast('Confira nome e datas do cronograma', true);
+    const rows = [...pv.querySelectorAll('tr[data-i]')].filter(t => t.querySelector('.k').checked).map(t => ({ name: t.querySelector('.n').value.trim(), phase: t.querySelector('.f').value || null, description: r.activities[t.dataset.i].description || null, start_date: t.querySelector('.s').value, end_date: t.querySelector('.e').value, priority: t.querySelector('.p').value, status: 'nao_iniciada' }));
+    if (rows.some(x => !x.name || !x.start_date || !x.end_date || x.end_date < x.start_date)) return toast('Confira nomes e datas das atividades', true);
+    let saved;
+    try { saved = await D.saveRow('schedules', sc); try { await D.insertMany('activities', rows.map(x => ({ ...x, schedule_id: saved.id }))); } catch (e) { await D.delRow('schedules', saved.id).catch(() => {}); throw e; } }
+    catch (e) { return toast('Não foi possível salvar: ' + e.message, true); }
+    toast('Cronograma criado'); await load(); go('detalhe', saved.id);
+  };
+}
+
+const PROMPT_IA = () => `Transforme o material que vou enviar (ideia, ata ou relatório) em um cronograma de projeto. Hoje é ${today()}. Responda SOMENTE com JSON, sem texto antes ou depois, neste formato:
+{"schedule":{"name":"","area":"","description":"","start_date":"AAAA-MM-DD","end_date":"AAAA-MM-DD"},"activities":[{"name":"","description":"","phase":"","start_date":"AAAA-MM-DD","end_date":"AAAA-MM-DD","priority":"baixa|normal|alta|critica"}]}
+Regras: português do Brasil; de 3 a 30 atividades em ordem lógica; use as datas do material quando existirem, senão proponha prazos realistas a partir de hoje; a data final nunca é anterior à inicial; as atividades ficam dentro do período do cronograma.
+
+Material:
+`;
+function parseProposta(txt) {
+  const t = txt.replace(/```json|```/g, '').trim(), i = t.indexOf('{'), j = t.lastIndexOf('}');
+  if (i < 0 || j < i) throw new Error('não encontrei um JSON no texto colado');
+  const o = JSON.parse(t.slice(i, j + 1)), s = o.schedule || {}, D8 = /^\d{4}-\d{2}-\d{2}$/, td = today(), fx = (a, b) => D8.test(a) ? a : b;
+  const sc = { name: String(s.name || 'Novo cronograma'), area: String(s.area || ''), description: String(s.description || ''), start_date: fx(s.start_date, td), end_date: fx(s.end_date, td) };
+  if (sc.end_date < sc.start_date) sc.end_date = sc.start_date;
+  if (!Array.isArray(o.activities) || !o.activities.length) throw new Error('o JSON não tem atividades');
+  const acts = o.activities.slice(0, 50).map(a => { const sd = fx(a.start_date, sc.start_date); let ed = fx(a.end_date, sd); if (ed < sd) ed = sd; return { name: String(a.name || 'Atividade'), description: String(a.description || ''), phase: String(a.phase || ''), start_date: sd, end_date: ed, priority: PR[a.priority] ? a.priority : 'normal' }; });
+  return { schedule: sc, activities: acts };
 }
