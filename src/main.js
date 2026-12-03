@@ -214,7 +214,7 @@ function relatorios(m) {
 /* ---------- Administração ---------- */
 function admin(m) {
   if (S.me.role !== 'admin') return go('geral');
-  m.innerHTML = `<h2>Administração</h2><div class="card"><b>Convidar usuário</b><div class="bar" style="margin-top:8px"><input id="ie" type="email" placeholder="E-mail"><input id="inm" placeholder="Nome completo"><button class="btn" id="iv">Enviar convite</button></div><small>Novos usuários entram como visualizador.</small></div><br>
+  m.innerHTML = `<h2>Administração</h2><div class="card"><b>Convidar usuário</b><div class="bar" style="margin-top:8px"><input id="ie" type="email" placeholder="E-mail"><input id="inm" placeholder="Nome completo"><button class="btn" id="iv">Enviar convite</button></div><small>Novos usuários entram como editor e podem criar cronogramas.</small></div><br>
   <div class="wrap"><table><tr><th>Nome</th><th>E-mail</th><th>Função</th><th>Ativo</th></tr>${S.users.map(u => `<tr><td>${esc(u.full_name)}</td><td>${esc(u.email)}</td><td><select data-r="${u.id}" ${u.id === S.me.id ? 'disabled' : ''}>${opts({ admin: 'Administrador', editor: 'Editor', viewer: 'Visualizador' }, u.role)}</select></td><td><input type="checkbox" style="width:auto" data-a="${u.id}" ${u.active ? 'checked' : ''} ${u.id === S.me.id ? 'disabled' : ''}></td></tr>`).join('')}</table></div>`;
   iv.onclick = () => { if (!ie.value) return toast('Informe o e-mail', true); run(() => D.admin({ action: 'invite', email: ie.value, full_name: inm.value }), 'Convite enviado'); };
   m.querySelectorAll('[data-r]').forEach(s => s.onchange = () => run(() => D.admin({ action: 'role', user_id: s.dataset.r, role: s.value }), 'Função atualizada'));
@@ -241,8 +241,8 @@ function importar(m) {
   m.innerHTML = `<h2>Criar com IA</h2><div class="card"><p>Cole uma ideia ou relatório, ou envie arquivos (ZIP, HTML, PDF, Word, TXT, imagens). A IA propõe um cronograma e você revisa antes de salvar.</p>
   <textarea id="tx" rows="7" placeholder="Descreva a ideia ou cole o texto aqui"></textarea><p><input type="file" id="fl" multiple accept=".zip,.html,.htm,.pdf,.docx,.txt,.md,.csv,.json,.png,.jpg,.jpeg,.webp"></p>
   <div class="bar"><button class="btn" id="go">Gerar proposta</button><span id="st"></span></div></div><br>
-  <div class="card"><b>Sem chave de IA: use o Claude do chat</b><p>1) Copie as instruções e cole no chat do Claude junto com sua ideia ou relatório. 2) Cole aqui a resposta (JSON) do Claude e carregue a proposta.</p>
-  <div class="bar"><button class="btn sec" id="cp">Copiar instruções para o Claude</button></div><textarea id="js" rows="6" placeholder="Cole aqui o JSON que o Claude devolveu"></textarea>
+  <div class="card"><b>Sem chave de IA: use qualquer ferramenta de IA (ChatGPT, Gemini, Copilot, Claude...)</b><p>1) Copie as instruções e cole na sua ferramenta de IA, junto com sua ideia ou relatório (ou anexe o arquivo lá). 2) Cole aqui a resposta (JSON) que ela devolver e carregue a proposta.</p>
+  <div class="bar"><button class="btn sec" id="cp">Copiar instruções para a IA</button></div><textarea id="js" rows="6" placeholder="Cole aqui o JSON que a IA devolveu"></textarea>
   <div class="bar"><button class="btn" id="ld">Carregar proposta</button></div></div><div id="pv"></div>`;
   m.querySelector('#cp').onclick = async () => { try { await navigator.clipboard.writeText(PROMPT_IA()); toast('Instruções copiadas'); } catch { toast('Não foi possível copiar. Selecione e copie manualmente.', true); } };
   m.querySelector('#ld').onclick = () => { try { preview(m, parseProposta(m.querySelector('#js').value)); } catch (e) { toast('Proposta inválida: ' + e.message, true); } };
