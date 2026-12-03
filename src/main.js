@@ -263,14 +263,14 @@ function importar(m) {
 function preview(m, r) {
   const s = r.schedule, pv = m.querySelector('#pv');
   pv.innerHTML = `<br><div class="card"><h3>Revise a proposta</h3><div class="row2"><label>Nome<input id="pn" value="${esc(s.name)}"></label><label>Área<input id="pa" value="${esc(s.area)}"></label></div>
-  <div class="row2"><label>Início<input type="date" id="ps" value="${s.start_date}"></label><label>Término<input type="date" id="pe" value="${s.end_date}"></label></div><label>Descrição<textarea id="pd">${esc(s.description)}</textarea></label></div><br>
-  <div class="wrap"><table><tr><th></th><th>Atividade</th><th>Fase</th><th>Início</th><th>Término</th><th>Prioridade</th></tr>${r.activities.map((a, i) => `<tr data-i="${i}"><td><input type="checkbox" class="k" checked style="width:auto"></td><td><input class="n" value="${esc(a.name)}"></td><td><input class="f" value="${esc(a.phase)}"></td><td><input type="date" class="s" value="${a.start_date}"></td><td><input type="date" class="e" value="${a.end_date}"></td><td><select class="p">${opts(PR, a.priority)}</select></td></tr>`).join('')}</table></div>
+  <div class="row2"><label>Início<input type="date" id="ps" value="${s.start_date}"></label><label>Término<input type="date" id="pe" value="${s.end_date}"></label></div><label>Status<select id="pt">${opts(SS, s.status || 'planejamento', ['atrasado'])}</select></label><label>Descrição<textarea id="pd">${esc(s.description)}</textarea></label></div><br>
+  <div class="wrap"><table><tr><th></th><th>Atividade</th><th>Fase</th><th>Início</th><th>Término</th><th>Prioridade</th><th>Status</th></tr>${r.activities.map((a, i) => `<tr data-i="${i}"><td><input type="checkbox" class="k" checked style="width:auto"></td><td><input class="n" value="${esc(a.name)}"></td><td><input class="f" value="${esc(a.phase)}"></td><td><input type="date" class="s" value="${a.start_date}"></td><td><input type="date" class="e" value="${a.end_date}"></td><td><select class="p">${opts(PR, a.priority)}</select></td><td><select class="t">${opts(AS, a.status || 'nao_iniciada', ['atrasada'])}</select></td></tr>`).join('')}</table></div>
   <div class="bar" style="margin-top:12px"><button class="btn" id="sv">Criar cronograma e atividades</button><button class="btn sec" id="ds">Descartar</button></div>`;
   pv.querySelector('#ds').onclick = () => { pv.innerHTML = ''; };
   pv.querySelector('#sv').onclick = async () => {
-    const sc = { name: pv.querySelector('#pn').value.trim(), area: pv.querySelector('#pa').value || null, description: pv.querySelector('#pd').value || null, start_date: pv.querySelector('#ps').value, end_date: pv.querySelector('#pe').value, status: 'planejamento' };
+    const sc = { name: pv.querySelector('#pn').value.trim(), area: pv.querySelector('#pa').value || null, description: pv.querySelector('#pd').value || null, start_date: pv.querySelector('#ps').value, end_date: pv.querySelector('#pe').value, status: pv.querySelector('#pt').value };
     if (!sc.name || !sc.start_date || !sc.end_date || sc.end_date < sc.start_date) return toast('Confira nome e datas do cronograma', true);
-    const rows = [...pv.querySelectorAll('tr[data-i]')].filter(t => t.querySelector('.k').checked).map(t => ({ name: t.querySelector('.n').value.trim(), phase: t.querySelector('.f').value || null, description: r.activities[t.dataset.i].description || null, start_date: t.querySelector('.s').value, end_date: t.querySelector('.e').value, priority: t.querySelector('.p').value, status: 'nao_iniciada' }));
+    const rows = [...pv.querySelectorAll('tr[data-i]')].filter(t => t.querySelector('.k').checked).map(t => ({ name: t.querySelector('.n').value.trim(), phase: t.querySelector('.f').value || null, description: r.activities[t.dataset.i].description || null, start_date: t.querySelector('.s').value, end_date: t.querySelector('.e').value, priority: t.querySelector('.p').value, status: t.querySelector('.t').value }));
     if (rows.some(x => !x.name || !x.start_date || !x.end_date || x.end_date < x.start_date)) return toast('Confira nomes e datas das atividades', true);
     let saved;
     try { saved = await D.saveRow('schedules', sc); try { await D.insertMany('activities', rows.map(x => ({ ...x, schedule_id: saved.id }))); } catch (e) { await D.delRow('schedules', saved.id).catch(() => {}); throw e; } }
@@ -280,18 +280,19 @@ function preview(m, r) {
 }
 
 const PROMPT_IA = () => `Transforme o material que vou enviar (ideia, ata ou relatório) em um cronograma de projeto. Hoje é ${today()}. Responda SOMENTE com JSON, sem texto antes ou depois, neste formato:
-{"schedule":{"name":"","area":"","description":"","start_date":"AAAA-MM-DD","end_date":"AAAA-MM-DD"},"activities":[{"name":"","description":"","phase":"","start_date":"AAAA-MM-DD","end_date":"AAAA-MM-DD","priority":"baixa|normal|alta|critica"}]}
-Regras: português do Brasil; de 3 a 30 atividades em ordem lógica; use as datas do material quando existirem, senão proponha prazos realistas a partir de hoje; a data final nunca é anterior à inicial; as atividades ficam dentro do período do cronograma.
+{"schedule":{"name":"","area":"","description":"","start_date":"AAAA-MM-DD","end_date":"AAAA-MM-DD","status":"planejamento|em_andamento|pausado|concluido"},"activities":[{"name":"","description":"","phase":"","start_date":"AAAA-MM-DD","end_date":"AAAA-MM-DD","priority":"baixa|normal|alta|critica","status":"nao_iniciada|em_andamento|concluida|bloqueada"}]}
+Regras: português do Brasil; de 3 a 30 atividades em ordem lógica; use as datas do material quando existirem, senão proponha prazos realistas a partir de hoje; a data final nunca é anterior à inicial; as atividades ficam dentro do período do cronograma. Se o material indicar que algo já foi feito (concluído, entregue, finalizado, realizado), marque a atividade como "concluida" e mantenha as datas reais; o que estiver em curso é "em_andamento"; o que estiver parado por impedimento é "bloqueada"; o restante é "nao_iniciada". O status do cronograma reflete o conjunto (todas concluídas = "concluido"; projeto parado = "pausado").
 
 Material:
 `;
 function parseProposta(txt) {
   const t = txt.replace(/```json|```/g, '').trim(), i = t.indexOf('{'), j = t.lastIndexOf('}');
   if (i < 0 || j < i) throw new Error('não encontrei um JSON no texto colado');
+  if (t.includes('AAAA-MM-DD')) throw new Error('isso parece as instruções. Cole a resposta que a IA devolveu');
   const o = JSON.parse(t.slice(i, j + 1)), s = o.schedule || {}, D8 = /^\d{4}-\d{2}-\d{2}$/, td = today(), fx = (a, b) => D8.test(a) ? a : b;
-  const sc = { name: String(s.name || 'Novo cronograma'), area: String(s.area || ''), description: String(s.description || ''), start_date: fx(s.start_date, td), end_date: fx(s.end_date, td) };
+  const sc = { name: String(s.name || 'Novo cronograma'), area: String(s.area || ''), description: String(s.description || ''), start_date: fx(s.start_date, td), end_date: fx(s.end_date, td), status: ['planejamento', 'em_andamento', 'pausado', 'concluido'].includes(s.status) ? s.status : 'planejamento' };
   if (sc.end_date < sc.start_date) sc.end_date = sc.start_date;
   if (!Array.isArray(o.activities) || !o.activities.length) throw new Error('o JSON não tem atividades');
-  const acts = o.activities.slice(0, 50).map(a => { const sd = fx(a.start_date, sc.start_date); let ed = fx(a.end_date, sd); if (ed < sd) ed = sd; return { name: String(a.name || 'Atividade'), description: String(a.description || ''), phase: String(a.phase || ''), start_date: sd, end_date: ed, priority: PR[a.priority] ? a.priority : 'normal' }; });
+  const acts = o.activities.slice(0, 50).map(a => { const sd = fx(a.start_date, sc.start_date); let ed = fx(a.end_date, sd); if (ed < sd) ed = sd; return { name: String(a.name || 'Atividade'), description: String(a.description || ''), phase: String(a.phase || ''), start_date: sd, end_date: ed, priority: PR[a.priority] ? a.priority : 'normal', status: ['nao_iniciada', 'em_andamento', 'concluida', 'bloqueada'].includes(a.status) ? a.status : 'nao_iniciada' }; });
   return { schedule: sc, activities: acts };
 }
