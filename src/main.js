@@ -243,9 +243,14 @@ function importar(m) {
   <div class="bar"><button class="btn" id="go">Gerar proposta</button><span id="st"></span></div></div><br>
   <div class="card"><b>Sem chave de IA: use qualquer ferramenta de IA (ChatGPT, Gemini, Copilot, Claude...)</b><p>1) Copie as instruções e cole na sua ferramenta de IA, junto com sua ideia ou relatório (ou anexe o arquivo lá). 2) Cole aqui a resposta (JSON) que ela devolver e carregue a proposta.</p>
   <div class="bar"><button class="btn sec" id="cp">Copiar instruções para a IA</button></div><textarea id="js" rows="6" placeholder="Cole aqui o JSON que a IA devolveu"></textarea>
-  <div class="bar"><button class="btn" id="ld">Carregar proposta</button></div></div><div id="pv"></div>`;
+  <div class="bar"><button class="btn" id="ld">Carregar proposta</button></div></div><br>
+  <div class="card"><b>Revisar um cronograma que já existe</b><p>Escolha o cronograma, copie as instruções (elas já levam as atividades atuais), cole na sua IA junto com o relatório novo e traga a resposta (JSON) para cá. Você aprova cada mudança antes de aplicar.</p>
+  <div class="bar"><select id="rs"><option value="">Escolha o cronograma</option>${live().map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select><button class="btn sec" id="rcp">Copiar instruções de revisão</button></div>
+  <textarea id="rj" rows="5" placeholder="Cole aqui o JSON da revisão que a IA devolveu"></textarea><div class="bar"><button class="btn" id="rld">Carregar revisão</button></div></div><div id="pv"></div>`;
   m.querySelector('#cp').onclick = async () => { try { await navigator.clipboard.writeText(PROMPT_IA()); toast('Instruções copiadas'); } catch { toast('Não foi possível copiar. Selecione e copie manualmente.', true); } };
   m.querySelector('#ld').onclick = () => { try { preview(m, parseProposta(m.querySelector('#js').value)); } catch (e) { toast('Proposta inválida: ' + e.message, true); } };
+  m.querySelector('#rcp').onclick = async () => { const id = m.querySelector('#rs').value; if (!id) return toast('Escolha o cronograma', true); try { await navigator.clipboard.writeText(PROMPT_REV(id)); toast('Instruções de revisão copiadas'); } catch { toast('Não foi possível copiar.', true); } };
+  m.querySelector('#rld').onclick = () => { const id = m.querySelector('#rs').value; if (!id) return toast('Escolha o cronograma', true); try { previewRev(m, id, parseRevisao(m.querySelector('#rj').value, id)); } catch (e) { toast('Revisão inválida: ' + e.message, true); } };
   const st = m.querySelector('#st');
   m.querySelector('#go').onclick = async () => {
     const out = { text: m.querySelector('#tx').value, files: [], skipped: [] };
@@ -295,4 +300,58 @@ function parseProposta(txt) {
   if (!Array.isArray(o.activities) || !o.activities.length) throw new Error('o JSON não tem atividades');
   const acts = o.activities.slice(0, 50).map(a => { const sd = fx(a.start_date, sc.start_date); let ed = fx(a.end_date, sd); if (ed < sd) ed = sd; return { name: String(a.name || 'Atividade'), description: String(a.description || ''), phase: String(a.phase || ''), start_date: sd, end_date: ed, priority: PR[a.priority] ? a.priority : 'normal', status: ['nao_iniciada', 'em_andamento', 'concluida', 'bloqueada'].includes(a.status) ? a.status : 'nao_iniciada' }; });
   return { schedule: sc, activities: acts };
+}
+
+function PROMPT_REV(id) {
+  const s = S.sch.find(x => x.id === id);
+  const cur = actsOf(id).map(a => ({ id: a.id, name: a.name, phase: a.phase, start_date: a.start_date, end_date: a.end_date, priority: a.priority, status: a.status }));
+  return `Revise o cronograma abaixo com base no material novo que vou enviar. Hoje é ${today()}. Cronograma: "${s.name}" (${s.start_date} a ${s.end_date}, status ${s.status}).
+Atividades atuais (JSON):
+${JSON.stringify(cur)}
+
+Responda SOMENTE com JSON, sem texto antes ou depois, neste formato:
+{"schedule_status":"planejamento|em_andamento|pausado|concluido","updates":[{"id":"","status":"nao_iniciada|em_andamento|concluida|bloqueada","start_date":"AAAA-MM-DD","end_date":"AAAA-MM-DD","priority":"baixa|normal|alta|critica"}],"new_activities":[{"name":"","description":"","phase":"","start_date":"AAAA-MM-DD","end_date":"AAAA-MM-DD","priority":"normal","status":"nao_iniciada"}]}
+Regras: em "updates" liste só as atividades que mudaram, usando o id exato da lista acima, e inclua só os campos que mudam; marque "concluida" apenas o que o material indicar como feito; não invente ids; não remova atividades; "new_activities" só para etapas novas que não existem na lista; omita "schedule_status" se não mudou; datas no formato AAAA-MM-DD.
+
+Material novo:
+`;
+}
+function parseRevisao(txt, id) {
+  const t = txt.replace(/```json|```/g, '').trim(), i = t.indexOf('{'), j = t.lastIndexOf('}');
+  if (i < 0 || j < i) throw new Error('não encontrei um JSON no texto colado');
+  if (t.includes('AAAA-MM-DD')) throw new Error('isso parece as instruções. Cole a resposta que a IA devolveu');
+  const o = JSON.parse(t.slice(i, j + 1)), D8 = /^\d{4}-\d{2}-\d{2}$/, cur = actsOf(id), sc = S.sch.find(x => x.id === id), ST = ['nao_iniciada', 'em_andamento', 'concluida', 'bloqueada'], fx = (a, b) => D8.test(a) ? a : b;
+  const ups = [];
+  for (const u of (o.updates || [])) {
+    const a = cur.find(x => x.id === u.id); if (!a) continue;
+    const p = {};
+    if (ST.includes(u.status) && u.status !== a.status) p.status = u.status;
+    if (PR[u.priority] && u.priority !== a.priority) p.priority = u.priority;
+    if (D8.test(u.start_date) && u.start_date !== a.start_date) p.start_date = u.start_date;
+    if (D8.test(u.end_date) && u.end_date !== a.end_date) p.end_date = u.end_date;
+    if ((p.start_date || a.start_date) > (p.end_date || a.end_date)) { delete p.start_date; delete p.end_date; }
+    if (Object.keys(p).length) ups.push({ a, p });
+  }
+  const news = (o.new_activities || []).slice(0, 50).map(a => { const sd = fx(a.start_date, sc.start_date); let ed = fx(a.end_date, sd); if (ed < sd) ed = sd; return { name: String(a.name || 'Atividade'), description: String(a.description || ''), phase: String(a.phase || ''), start_date: sd, end_date: ed, priority: PR[a.priority] ? a.priority : 'normal', status: ST.includes(a.status) ? a.status : 'nao_iniciada' }; });
+  const ss = ['planejamento', 'em_andamento', 'pausado', 'concluido'].includes(o.schedule_status) && o.schedule_status !== sc.status ? o.schedule_status : null;
+  if (!ups.length && !news.length && !ss) throw new Error('a IA não indicou nenhuma mudança');
+  return { ups, news, ss };
+}
+function previewRev(m, id, r) {
+  const pv = m.querySelector('#pv'), L = { status: 'Status', priority: 'Prioridade', start_date: 'Início', end_date: 'Término' }, sc = S.sch.find(x => x.id === id);
+  const show = (k, v) => k === 'status' ? AS[v] : k === 'priority' ? PR[v] : fmt(v);
+  pv.innerHTML = `<br><div class="card"><h3>Revise as mudanças</h3>${r.ss ? `<p><label><input type="checkbox" id="rss" checked style="width:auto"> Status do cronograma: ${SS[sc.status]} → <b>${SS[r.ss]}</b></label></p>` : ''}
+  ${r.ups.length ? `<b>Atividades alteradas</b>${r.ups.map((u, i) => `<div class="att" style="cursor:default"><label><input type="checkbox" class="ru" data-i="${i}" checked style="width:auto"> ${esc(u.a.name)}</label><small>${Object.entries(u.p).map(([k, v]) => `${L[k]}: ${show(k, u.a[k])} → <b>${show(k, v)}</b>`).join(' · ')}</small></div>`).join('')}` : ''}
+  ${r.news.length ? `<br><b>Atividades novas</b>${r.news.map((a, i) => `<div class="att" style="cursor:default"><label><input type="checkbox" class="rn" data-i="${i}" checked style="width:auto"> ${esc(a.name)}</label><small>${fmt(a.start_date)} – ${fmt(a.end_date)} · ${PR[a.priority]} · ${AS[a.status]}</small></div>`).join('')}` : ''}
+  <div class="bar" style="margin-top:12px"><button class="btn" id="ra">Aplicar mudanças marcadas</button><button class="btn sec" id="rd">Descartar</button></div></div>`;
+  pv.querySelector('#rd').onclick = () => { pv.innerHTML = ''; };
+  pv.querySelector('#ra').onclick = async () => {
+    let ok = 0; const fail = [];
+    for (const c of pv.querySelectorAll('.ru:checked')) { const u = r.ups[c.dataset.i]; try { await D.saveRow('activities', { id: u.a.id, ...u.p }); ok++; } catch (e) { fail.push(u.a.name + ': ' + e.message); } }
+    const nw = [...pv.querySelectorAll('.rn:checked')].map(c => ({ ...r.news[c.dataset.i], schedule_id: id }));
+    if (nw.length) { try { await D.insertMany('activities', nw); ok += nw.length; } catch (e) { fail.push('novas atividades: ' + e.message); } }
+    if (pv.querySelector('#rss:checked')) { try { await D.saveRow('schedules', { id, status: r.ss }); ok++; } catch (e) { fail.push('status do cronograma: ' + e.message); } }
+    fail.length ? toast(`${ok} aplicadas; falhas: ${fail.join(' | ')}`, true) : toast(`${ok} mudanças aplicadas`);
+    await load(); if (!fail.length) go('detalhe', id);
+  };
 }
